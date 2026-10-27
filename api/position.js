@@ -19,7 +19,9 @@ async function lookup(kind, value, fetchFn = fetch) {
       if (!r.ok) continue;
       const j = await r.json();
       const a = (j.ac ?? j.aircraft ?? []).find((x) => typeof x.lat === "number" && typeof x.lon === "number");
-      if (!a) return { body: { found: false }, trace };
+      // This feed answered but has no live position for it (common: coverage gap). Try the next feed — that is
+      // exactly the case the fallback exists for.
+      if (!a) continue;
       return {
         trace,
         body: {
