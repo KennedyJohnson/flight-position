@@ -56,8 +56,8 @@ function parse(xml) {
       const b = blk[2], airport = tag(b, "ARPT");
       if (!airport) continue;
       const why = reason(tag(b, "Reason"));
-      if (/ground stop/i.test(name) || tag(b, "End_Time")) {
-        const end = tag(b, "End_Time");
+      const end = tag(b, "End_Time");
+      if (/ground stop/i.test(name) || end) {
         out.push({ airport, kind: "ground stop", text: `ground stop (flights to ${airport} are being held at their departure airports)${end ? `, expected to end ${end}` : ""}`, trend: null, reason: why });
       } else if (/ground delay/i.test(name) || tag(b, "Avg")) {
         const avg = tag(b, "Avg"), max = tag(b, "Max");

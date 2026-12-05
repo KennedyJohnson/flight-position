@@ -42,10 +42,6 @@ async function lookup(kind, value, fetchFn = fetch) {
   return { body: { found: false, ...(unavailable ? { unavailable: true } : {}) }, trace };
 }
 
-function handler(req, res) {
-  return run(req, res);
-}
-
 async function run(req, res, fetchFn = fetch) {
   const origin = req.headers.origin ?? "";
   res.setHeader("Access-Control-Allow-Origin", ALLOWED.includes(origin) ? origin : ALLOWED[0]);
@@ -61,6 +57,6 @@ async function run(req, res, fetchFn = fetch) {
   res.end(JSON.stringify(q.has("debug") ? { ...body, trace } : body));
 }
 
-module.exports = handler;
+module.exports = (req, res) => run(req, res);
 module.exports.run = run;
 module.exports.lookup = lookup;
