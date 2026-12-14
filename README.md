@@ -8,4 +8,6 @@ Tiny Vercel serverless functions behind [Will My Flight Be Delayed?](https://ken
 
 Run locally: `node test_faa.js` (offline parser test) and `node test.js` (live lookups).
 
-Data: community ADS-B feeds ([adsb.lol](https://adsb.lol), [adsb.fi](https://adsb.fi)) and the FAA airport status feed, no API key. Free on the Vercel Hobby plan. MIT license.
+Data: community ADS-B feeds ([adsb.lol](https://adsb.lol), [adsb.fi](https://adsb.fi)) and the [FAA National Airspace System status feed](https://nasstatus.faa.gov/) (the public airport-status page, not FAA SWIM/ASDI), no API key. Runs on [Vercel](https://vercel.com/docs/functions), free on the Hobby plan. MIT license.
+
+Similar tools: [FlightAware](https://www.flightaware.com/), [Flightradar24](https://www.flightradar24.com/), and the [OpenSky Network](https://opensky-network.org/) for open ADS-B data.
