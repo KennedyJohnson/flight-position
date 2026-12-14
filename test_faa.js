@@ -1,4 +1,4 @@
-const { parse, run } = require("./api/faa.js");
+const { parse, run, withEvents } = require("./api/faa.js");
 const fs = require("fs");
 const live = fs.readFileSync("faa_sample.xml", "utf8");
 console.log("LIVE:", JSON.stringify(parse(live)));
@@ -16,12 +16,38 @@ assert(d.some((x) => x.kind === "closed" && x.airport === "MCO"), "full closure 
 assert(!d.some((x) => x.airport === "LAX"), "GA-only closure dropped");
 assert.equal(d.find((x) => x.airport === "PHX").reason, "low clouds or visibility");
 console.log("SYNTH:", JSON.stringify(parse(synth).delays));
+
+// airport-events JSON adds deicing, expected end times and ground-stop extension chances.
+const events = [
+  { airportId: "EWR", groundDelay: { endTime: "2026-10-08T23:00:00Z" } },
+  { airportId: "DFW", groundStop: { startTime: "2026-10-08T20:00:00Z", endTime: "2026-10-08T23:00:00Z", probabilityOfExtension: "MEDIUM", impactingCondition: "thunderstorms" } },
+  { airportId: "SLC", deicing: { expTime: "2026-10-09T03:00:00Z" } },
+];
+const merged = withEvents(parse(synth).delays, events);
+assert.equal(merged.find((x) => x.kind === "ground delay program" && x.airport === "EWR").ends, "2026-10-08T23:00:00Z", "GDP end time");
+assert.equal(merged.find((x) => x.kind === "ground stop" && x.airport === "DFW").extend, "medium", "ground stop extension chance");
+assert(merged.some((x) => x.kind === "deicing" && x.airport === "SLC" && x.ends === "2026-10-09T03:00:00Z"), "deicing added");
+assert.equal(withEvents(parse(synth).delays, null).length, d.length, "missing events feed leaves XML data intact");
+// JSON-only ground stop (XML and JSON momentarily out of step)
+const onlyJson = withEvents(parse(synth).delays, [{ airportId: "BOS", groundStop: { startTime: "2026-10-08T20:00:00Z", endTime: "2026-10-08T22:00:00Z", probabilityOfExtension: "LOW", impactingCondition: "WX:Thunderstorms" } }]);
+assert(onlyJson.some((x) => x.kind === "ground stop" && x.airport === "BOS" && x.reason === "thunderstorms"), "JSON-only ground stop kept");
+
+const resp = (body) => ({ ok: true, text: async () => (typeof body === "string" ? body : JSON.stringify(body)), json: async () => (typeof body === "string" ? JSON.parse(body) : body) });
+const feeds = (xml = synth, evs = events) => async (url) => {
+  if (String(url).includes("airport-events")) return evs === null ? { ok: false, status: 503 } : resp(evs);
+  return resp(xml);
+};
 const call = (qs, f) => new Promise((resolve) => { const res = { statusCode: 200, setHeader() {}, end: (b) => resolve([res.statusCode, b]) }; run({ method: "GET", url: "/api/faa?" + qs, headers: {} }, res, f); });
 (async () => {
-  console.log("filter ORD:", (await call("airports=ORD,DFW")).join(" "));
-  const [st, body] = await call("all=1", async () => ({ ok: true, text: async () => synth }));
-  assert(st === 200 && JSON.parse(body).delays.length === d.length, "all=1 returns everything");
+  console.log("filter ORD:", (await call("airports=ORD,DFW", feeds())).join(" "));
+  const filtered = JSON.parse((await call("airports=SLC", feeds()))[1]).delays;
+  assert.deepEqual(filtered.map((x) => x.kind), ["deicing"], "airports filter includes deicing");
+  const [st, body] = await call("all=1", feeds());
+  assert(st === 200 && JSON.parse(body).delays.length === d.length + 1, "all=1 returns everything plus deicing");
   console.log("all=1:", JSON.parse(body).delays.length, "items");
-  console.log("bad:", (await call("airports=ORD;x")).join(" "));
+  const fallback = JSON.parse((await call("all=1", feeds(synth, null)))[1]).delays;
+  assert(fallback.length === d.length && !fallback.some((x) => x.kind === "deicing"), "XML fallback when airport-events fails");
+  console.log("no events feed:", fallback.length, "items");
+  console.log("bad:", (await call("airports=ORD;x", feeds())).join(" "));
   console.log("faa down:", (await call("airports=ORD", async () => { throw new Error("x"); })).join(" "));
 })();

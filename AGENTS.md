@@ -2,7 +2,7 @@
 
 Vercel serverless functions (plain Node, no dependencies, no build step) that the Will My Flight Be Delayed? site calls from the browser:
 - `api/position.js`: live aircraft position by `?callsign=` or `?reg=`, from adsb.fi with adsb.lol as fallback.
-- `api/faa.js`: relay of the FAA airport status feed (ground stops, delay programs, closures), parsed to JSON.
+- `api/faa.js`: relay of the FAA airport status XML feed (ground stops, delay programs, closures) merged with the NAS Status airport-events JSON (deicing, expected end times, ground-stop extension chances), parsed to JSON.
 
 ## Commands
 ```bash

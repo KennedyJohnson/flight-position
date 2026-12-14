@@ -1,11 +1,15 @@
 // Vercel serverless function: current FAA airport delays, ground stops and ground delay programs.
-//   GET /api/faa?airports=DFW,CVG -> { updated, delays: [{ airport, kind, text, trend, reason }] }
+//   GET /api/faa?airports=DFW,CVG -> { updated, delays: [{ airport, kind, text, trend, reason, ends?, extend? }] }
 //   GET /api/faa?all=1            -> every current program nationwide, plus en-route airspace flow programs
 //                                    (airport: null, area: "FCAA08") and full airport closures
-// Source: FAA National Airspace System Status (public XML, no key). It sends no CORS headers, so browsers
-// can't read it directly; this function relays it. Answers are cached for 60 s.
+// Sources: FAA National Airspace System Status public XML feed, plus the dashboard's airport-events JSON
+// for deicing, expected end times and ground-stop extension chances (merged when available; XML alone is
+// enough). Neither sends CORS headers, so browsers can't read them directly; this function relays them.
+// Answers are cached for 60 s.
 const ALLOWED = ["https://kennedyjohnson.github.io", "http://localhost:8812", "http://localhost:8000", "http://127.0.0.1:8812"];
+const UA = "flight-live/1.0 (+https://kennedyjohnson.github.io/will-my-flight-be-delayed/)";
 const FAA = "https://nasstatus.faa.gov/api/airport-status-information";
+const FAA_EVENTS = "https://nasstatus.faa.gov/api/airport-events";
 
 const tag = (s, t) => (s.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)) ?? [])[1]?.trim() ?? null;
 
@@ -76,6 +80,45 @@ function parse(xml) {
   return { updated, delays: out };
 }
 
+// Add details from the NAS Status dashboard's airport-events JSON: deicing, expected end times and
+// ground-stop extension chances. Missing fields are ignored, so an empty or changed feed leaves XML data intact.
+function withEvents(delays, events) {
+  if (!Array.isArray(events)) return delays;
+  const has = (airport, kind) => delays.some((d) => d.airport === airport && d.kind === kind);
+  for (const ev of events) {
+    const airport = ev?.airportId;
+    if (!airport) continue;
+    if (ev.deicing && !has(airport, "deicing")) {
+      delays.push({
+        airport, kind: "deicing", trend: null, reason: null,
+        text: "departing aircraft are being deiced", ends: ev.deicing.expTime ?? null,
+      });
+    }
+    if (ev.groundStop) {
+      for (const d of delays) {
+        if (d.airport !== airport || d.kind !== "ground stop") continue;
+        if (ev.groundStop.endTime) d.ends = ev.groundStop.endTime;
+        if (ev.groundStop.probabilityOfExtension) d.extend = String(ev.groundStop.probabilityOfExtension).toLowerCase();
+      }
+      if (!has(airport, "ground stop") && ev.groundStop.startTime) {
+        // XML and JSON can be a moment out of step; keep the ground stop if only the JSON has it.
+        delays.push({
+          airport, kind: "ground stop", trend: null, reason: reason(ev.groundStop.impactingCondition),
+          text: `ground stop (flights to ${airport} are being held at their departure airports)`,
+          ends: ev.groundStop.endTime ?? null,
+          extend: ev.groundStop.probabilityOfExtension ? String(ev.groundStop.probabilityOfExtension).toLowerCase() : null,
+        });
+      }
+    }
+    if (ev.groundDelay) {
+      for (const d of delays) {
+        if (d.airport === airport && d.kind === "ground delay program" && ev.groundDelay.endTime) d.ends = ev.groundDelay.endTime;
+      }
+    }
+  }
+  return delays;
+}
+
 async function run(req, res, fetchFn = fetch) {
   const origin = req.headers.origin ?? "";
   res.setHeader("Access-Control-Allow-Origin", ALLOWED.includes(origin) ? origin : ALLOWED[0]);
@@ -87,9 +130,13 @@ async function run(req, res, fetchFn = fetch) {
   const want = String(q.get("airports") ?? "").toUpperCase().split(",").filter(Boolean);
   if (!all && (!want.length || want.length > 4 || !want.every((a) => /^[A-Z]{3}$/.test(a)))) { res.statusCode = 400; return res.end(JSON.stringify({ error: "bad request" })); }
   try {
-    const r = await fetchFn(FAA, { signal: AbortSignal.timeout(7000) });
-    if (!r.ok) throw new Error(`FAA ${r.status}`);
-    const { updated, delays } = parse(await r.text());
+    const opts = { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(7000) };
+    const [xmlRes, eventsRes] = await Promise.allSettled([fetchFn(FAA, opts), fetchFn(FAA_EVENTS, opts)]);
+    if (xmlRes.status !== "fulfilled" || !xmlRes.value.ok) throw new Error("FAA status feed unavailable");
+    const { updated, delays } = parse(await xmlRes.value.text());
+    if (eventsRes.status === "fulfilled" && eventsRes.value.ok) {
+      try { withEvents(delays, await eventsRes.value.json()); } catch { /* keep the XML-only data */ }
+    }
     res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=60");
     res.end(JSON.stringify({ updated, delays: all ? delays : delays.filter((d) => want.includes(d.airport)) }));
   } catch {
@@ -101,3 +148,4 @@ async function run(req, res, fetchFn = fetch) {
 module.exports = (req, res) => run(req, res);
 module.exports.run = run;
 module.exports.parse = parse;
+module.exports.withEvents = withEvents;
